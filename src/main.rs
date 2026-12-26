@@ -6,11 +6,11 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
+mod ui;
+
 use ratatui::{DefaultTerminal, Frame};
 
-const ACCENT: Color = Color::Rgb(255, 102, 0);
-const DIM: Color = Color::DarkGray;
-const BG_ROW_SELECTED: Color = Color::Rgb(45, 32, 22);
+use ui::{panel, ACCENT, BG_ROW_SELECTED, DIM};
 
 #[derive(Copy, Clone, Eq, PartialEq)]
 enum Tab {
@@ -209,7 +209,7 @@ impl App {
         self.draw_header(frame, chunks[0]);
 
         match self.tab {
-            Tab::Overview => self.draw_overview(frame, chunks[1]),
+            Tab::Overview => ui::dashboard::draw(self, frame, chunks[1]),
             Tab::Send => self.draw_send(frame, chunks[1]),
             Tab::Receive => self.draw_receive(frame, chunks[1]),
             Tab::History => self.draw_history(frame, chunks[1]),
@@ -250,76 +250,6 @@ impl App {
             .divider(" | ");
 
         frame.render_widget(tabs, area);
-    }
-
-    fn draw_overview(&mut self, frame: &mut Frame, area: Rect) {
-        let rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(7), Constraint::Min(6)])
-            .split(area);
-
-        let cards = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(rows[0]);
-
-        let balance = Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("Total     ", Style::default().fg(DIM)),
-                Span::styled(
-                    format!("{} XMR", self.balance_total),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Unlocked  ", Style::default().fg(DIM)),
-                Span::styled(
-                    format!("{} XMR", self.balance_unlocked),
-                    Style::default().fg(Color::Green),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Pending   ", Style::default().fg(DIM)),
-                Span::styled(
-                    format!("{} XMR", self.balance_pending),
-                    Style::default().fg(Color::Yellow),
-                ),
-            ]),
-            Line::from(""),
-            Line::from(Span::styled(
-                "Account #0 (default)",
-                Style::default().fg(DIM),
-            )),
-        ])
-        .block(panel("Balance"));
-
-        let node = Paragraph::new(vec![
-            Line::from(vec![
-                Span::styled("Network   ", Style::default().fg(DIM)),
-                Span::styled(self.network, Style::default().fg(Color::White)),
-            ]),
-            Line::from(vec![
-                Span::styled("Height    ", Style::default().fg(DIM)),
-                Span::styled(
-                    format!("{} / {}", self.height, self.target_height),
-                    Style::default().fg(Color::White),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("RPC       ", Style::default().fg(DIM)),
-                Span::styled(self.rpc_url, Style::default().fg(Color::Gray)),
-            ]),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("Status    ", Style::default().fg(DIM)),
-                Span::styled(&self.status, Style::default().fg(Color::Green)),
-            ]),
-        ])
-        .block(panel("Node & Sync"));
-
-        frame.render_widget(balance, cards[0]);
-        frame.render_widget(node, cards[1]);
-        self.draw_tx_table(frame, rows[1], "Recent Transactions");
     }
 
     fn draw_send(&self, frame: &mut Frame, area: Rect) {
@@ -463,16 +393,6 @@ impl App {
 
         frame.render_widget(keys, area);
     }
-}
-
-fn panel(title: &str) -> Block<'_> {
-    Block::default()
-        .borders(Borders::ALL)
-        .title(Span::styled(
-            format!(" {} ", title),
-            Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-        ))
-        .border_style(Style::default().fg(DIM))
 }
 
 fn key(label: &str) -> Span<'_> {
