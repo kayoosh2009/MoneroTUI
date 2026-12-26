@@ -130,12 +130,18 @@ impl RpcClient {
             "params": params,
         });
 
-        let resp = self
-            .client
-            .post(&self.endpoint)
-            .json(&body)
-            .send()
-            .map_err(|e| format!("RPC request failed: {e}"))?;
+        let resp = self.client.post(&self.endpoint).json(&body).send().map_err(|e| {
+            if e.is_connect() {
+                format!(
+                    "Cannot connect to {} — is monero-wallet-rpc running?",
+                    self.endpoint
+                )
+            } else if e.is_timeout() {
+                format!("RPC timeout waiting for {}", self.endpoint)
+            } else {
+                format!("RPC request failed: {e}")
+            }
+        })?;
 
         let status = resp.status();
         if status.as_u16() == 401 {
