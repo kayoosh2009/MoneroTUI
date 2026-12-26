@@ -155,9 +155,11 @@ impl App {
 
     fn draw_header(&self, frame: &mut Frame, area: Rect) {
         let titles: Vec<Line> = Tab::ALL.iter().map(|t| Line::from(t.title())).collect();
-        let synced = self.height >= self.target_height;
-        let badge = if synced { "SYNCED" } else { "SYNCING" };
-        let badge_color = if synced { Color::Green } else { Color::Yellow };
+        let (badge, badge_color) = match (self.connected, self.height, self.target_height) {
+            (false, _, _) => ("OFFLINE", Color::Red),
+            (true, Some(h), Some(t)) if t > 0 && h >= t => ("SYNCED", Color::Green),
+            (true, _, _) => ("SYNCING", Color::Yellow),
+        };
 
         let tabs = Tabs::new(titles)
             .block(
@@ -206,14 +208,24 @@ impl App {
     }
 
     fn draw_receive(&mut self, frame: &mut Frame, area: Rect) {
+        if self.addresses.is_empty() {
+            let empty = Paragraph::new(Line::from(Span::styled(
+                "No subaddresses loaded — connect monero-wallet-rpc.",
+                Style::default().fg(DIM),
+            )))
+            .block(panel("Receive (Subaddresses)"));
+            frame.render_widget(empty, area);
+            return;
+        }
+
         let rows: Vec<Row> = self
             .addresses
             .iter()
             .map(|a| {
                 Row::new(vec![
-                    Cell::from(a.label),
-                    Cell::from(a.balance),
-                    Cell::from(a.address),
+                    Cell::from(a.label.clone()),
+                    Cell::from(a.balance.clone()),
+                    Cell::from(a.address.clone()),
                 ])
             })
             .collect();
@@ -249,7 +261,7 @@ impl App {
             vec![
                 Line::from(vec![
                     Span::styled("TXID: ", Style::default().fg(DIM)),
-                    Span::styled(tx.txid, Style::default().fg(Color::White)),
+                    Span::styled(tx.txid.as_str(), Style::default().fg(Color::White)),
                     Span::styled("   Fee: ", Style::default().fg(DIM)),
                     Span::styled(format!("{} XMR", tx.fee), Style::default().fg(Color::Gray)),
                 ]),
