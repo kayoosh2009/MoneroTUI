@@ -1,0 +1,24 @@
+2026-12-26 18:14:27.879	    7f9f192d7f00	INFO	logging	contrib/epee/src/mlog.cpp:274	New log categories: *:WARNING,net:FATAL,net.http:FATAL,net.ssl:FATAL,net.p2p:FATAL,net.cn:FATAL,daemon.rpc:FATAL,global:INFO,verify:FATAL,serialization:FATAL,daemon.rpc.payment:ERROR,stacktrace:INFO,logging:INFO,msgwriter:INFO
+2026-12-26 18:14:27.879	    7f9f192d7f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	This is the RPC monero wallet. It needs to connect to a monero
+2026-12-26 18:14:27.879	    7f9f192d7f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	daemon to work correctly.
+2026-12-26 18:14:27.879	    7f9f192d7f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Monero 'Fluorine Fermi' (v0.18.5.4-release)
+2026-12-26 18:14:27.879	    7f9f192d7f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Logging to monero-wallet-rpc.log
+2026-12-26 18:14:27.881	    7f9f192d7f00	INFO	global	contrib/epee/include/net/http_server_impl_base.h:94	Binding on 127.0.0.1 (IPv4):38083
+2026-12-26 18:14:28.399	    7f9f192d7f00	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5015	Starting wallet RPC server
+2026-12-26 18:17:33.173	[SRV_MAIN]	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5025	Stopped wallet RPC server
+2026-12-26 18:17:33.180	[SRV_MAIN]	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5028	Saving wallet...
+2026-12-26 18:17:33.181	[SRV_MAIN]	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5030	Successfully saved
+2026-12-26 18:18:38.730	    7fc926fc2f00	INFO	logging	contrib/epee/src/mlog.cpp:274	New log categories: *:WARNING,net:FATAL,net.http:FATAL,net.ssl:FATAL,net.p2p:FATAL,net.cn:FATAL,daemon.rpc:FATAL,global:INFO,verify:FATAL,serialization:FATAL,daemon.rpc.payment:ERROR,stacktrace:INFO,logging:INFO,msgwriter:INFO
+2026-12-26 18:18:38.730	    7fc926fc2f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	This is the RPC monero wallet. It needs to connect to a monero
+2026-12-26 18:18:38.730	    7fc926fc2f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	daemon to work correctly.
+2026-12-26 18:18:38.730	    7fc926fc2f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Monero 'Fluorine Fermi' (v0.18.5.4-release)
+2026-12-26 18:18:38.730	    7fc926fc2f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Logging to monero-wallet-rpc.log
+2026-12-26 18:18:38.731	    7fc926fc2f00	INFO	global	contrib/epee/include/net/http_server_impl_base.h:94	Binding on 127.0.0.1 (IPv4):18083
+2026-12-26 18:18:40.052	    7fc926fc2f00	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5015	Starting wallet RPC server
+2026-12-26 18:18:45.118	    7ff0a4ae3f00	INFO	logging	contrib/epee/src/mlog.cpp:274	New log categories: *:WARNING,net:FATAL,net.http:FATAL,net.ssl:FATAL,net.p2p:FATAL,net.cn:FATAL,daemon.rpc:FATAL,global:INFO,verify:FATAL,serialization:FATAL,daemon.rpc.payment:ERROR,stacktrace:INFO,logging:INFO,msgwriter:INFO
+2026-12-26 18:18:45.118	    7ff0a4ae3f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	This is the RPC monero wallet. It needs to connect to a monero
+2026-12-26 18:18:45.118	    7ff0a4ae3f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	daemon to work correctly.
+2026-12-26 18:18:45.118	    7ff0a4ae3f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Monero 'Fluorine Fermi' (v0.18.5.4-release)
+2026-12-26 18:18:45.118	    7ff0a4ae3f00	INFO	msgwriter	src/common/scoped_message_writer.h:103	Logging to monero-wallet-rpc.log
+2026-12-26 18:18:45.120	    7ff0a4ae3f00	INFO	global	contrib/epee/include/net/http_server_impl_base.h:94	Binding on 127.0.0.1 (IPv4):38083
+2026-12-26 18:18:45.309	    7ff0a4ae3f00	WARNING	wallet.rpc	src/wallet/wallet_rpc_server.cpp:5015	Starting wallet RPC server

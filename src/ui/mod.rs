@@ -1,4 +1,5 @@
 pub mod dashboard;
+pub mod wallet;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;

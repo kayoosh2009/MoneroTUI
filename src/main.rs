@@ -1,4 +1,9 @@
+mod rpc;
+mod ui;
+
 use std::io;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -6,10 +11,11 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
-mod ui;
-
 use ratatui::{DefaultTerminal, Frame};
+use zeroize::Zeroize;
 
+use rpc::{format_xmr, RpcClient, WalletSnapshot};
+use ui::wallet::{WalletMode, WalletState};
 use ui::{panel, ACCENT, BG_ROW_SELECTED, DIM};
 
 #[derive(Copy, Clone, Eq, PartialEq)]
@@ -18,10 +24,17 @@ enum Tab {
     Send,
     Receive,
     History,
+    Wallet,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [Tab::Overview, Tab::Send, Tab::Receive, Tab::History];
+    const ALL: [Tab; 5] = [
+        Tab::Overview,
+        Tab::Send,
+        Tab::Receive,
+        Tab::History,
+        Tab::Wallet,
+    ];
 
     fn title(self) -> &'static str {
         match self {
@@ -29,6 +42,7 @@ impl Tab {
             Tab::Send => "2 Send",
             Tab::Receive => "3 Receive",
             Tab::History => "4 History",
+            Tab::Wallet => "5 Wallet",
         }
     }
 
@@ -38,6 +52,7 @@ impl Tab {
             Tab::Send => 1,
             Tab::Receive => 2,
             Tab::History => 3,
+            Tab::Wallet => 4,
         }
     }
 
@@ -66,10 +81,23 @@ struct Subaddress {
     balance: String,
 }
 
+enum RpcEvent {
+    WalletCreated {
+        name: String,
+        seed: Result<String, String>,
+        snapshot: Result<WalletSnapshot, String>,
+    },
+    PasswordChanged(Result<(), String>),
+    SeedLoaded(Result<String, String>),
+    Refreshed(Result<WalletSnapshot, String>),
+    ActionError(String),
+}
+
 struct App {
     tab: Tab,
     should_quit: bool,
     connected: bool,
+    busy: bool,
     tx_state: TableState,
     addr_state: TableState,
     txs: Vec<Tx>,
@@ -82,14 +110,22 @@ struct App {
     height: Option<u64>,
     target_height: Option<u64>,
     status: String,
+    wallet: WalletState,
+    rpc_tx: Sender<RpcEvent>,
+    rpc_rx: Receiver<RpcEvent>,
 }
 
 impl App {
     fn new() -> Self {
+        let (rpc_tx, rpc_rx) = mpsc::channel();
+        let rpc_url = std::env::var("MONERO_RPC_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:38083".into());
+
         Self {
-            tab: Tab::Overview,
+            tab: Tab::Wallet,
             should_quit: false,
             connected: false,
+            busy: false,
             tx_state: TableState::default(),
             addr_state: TableState::default(),
             txs: Vec::new(),
@@ -98,27 +134,342 @@ impl App {
             balance_unlocked: None,
             balance_pending: None,
             network: "—".into(),
-            rpc_url: String::new(),
+            wallet: WalletState::new(rpc_url.clone()),
+            rpc_url,
             height: None,
             target_height: None,
-            status: "Disconnected (RPC not configured)".into(),
+            status: "Disconnected — open tab 5 Wallet to create/load".into(),
+            rpc_tx,
+            rpc_rx,
         }
     }
 
-    fn handle_key(&mut self, code: KeyCode) {
+    fn poll_rpc(&mut self) {
+        while let Ok(ev) = self.rpc_rx.try_recv() {
+            self.busy = false;
+            match ev {
+                RpcEvent::WalletCreated {
+                    name,
+                    seed,
+                    snapshot,
+                } => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.wallet_name = Some(name.clone());
+                    self.connected = true;
+                    match snapshot {
+                        Ok(snap) => self.apply_snapshot(snap),
+                        Err(e) => self.status = format!("Wallet created, refresh error: {e}"),
+                    }
+                    match seed {
+                        Ok(mnemonic) => {
+                            self.wallet.seed = Some(mnemonic);
+                            self.wallet.mode = WalletMode::Seed;
+                            self.wallet.notice = None;
+                            self.status = format!("Wallet '{name}' created — back up your seed!");
+                        }
+                        Err(e) => {
+                            self.wallet.mode = WalletMode::Menu;
+                            self.wallet.notice = Some(format!("Failed to load seed: {e}"));
+                        }
+                    }
+                }
+                RpcEvent::PasswordChanged(res) => {
+                    self.wallet.clear_form_passwords();
+                    match res {
+                        Ok(()) => {
+                            self.wallet.mode = WalletMode::Menu;
+                            self.wallet.notice = Some("Wallet password updated.".into());
+                            self.status = "Password updated".into();
+                        }
+                        Err(e) => {
+                            self.wallet.notice = Some(format!("Password change failed: {e}"));
+                            self.status = "Password change failed".into();
+                        }
+                    }
+                }
+                RpcEvent::SeedLoaded(res) => match res {
+                    Ok(mnemonic) => {
+                        self.wallet.seed = Some(mnemonic);
+                        self.wallet.mode = WalletMode::Seed;
+                        self.wallet.notice = None;
+                        self.status = "Seed phrase revealed (Esc/x to wipe)".into();
+                    }
+                    Err(e) => {
+                        self.wallet.notice = Some(format!("query_key failed: {e}"));
+                        self.status = "Could not load seed".into();
+                    }
+                },
+                RpcEvent::Refreshed(res) => match res {
+                    Ok(snap) => self.apply_snapshot(snap),
+                    Err(e) => {
+                        self.connected = false;
+                        self.status = format!("RPC error: {e}");
+                        if self.tab == Tab::Wallet {
+                            self.wallet.notice = Some(e);
+                        }
+                    }
+                },
+                RpcEvent::ActionError(msg) => {
+                    self.wallet.notice = Some(msg.clone());
+                    self.status = msg;
+                }
+            }
+        }
+    }
+
+    fn apply_snapshot(&mut self, snap: WalletSnapshot) {
+        self.connected = true;
+        self.balance_total = Some(format_xmr(snap.balance_total));
+        self.balance_unlocked = Some(format_xmr(snap.balance_unlocked));
+        self.balance_pending = Some(format_xmr(
+            snap.balance_total.saturating_sub(snap.balance_unlocked),
+        ));
+        self.height = Some(snap.height);
+        self.network = snap.network;
+
+        self.addresses = snap
+            .addresses
+            .into_iter()
+            .map(|a| Subaddress {
+                label: a.label,
+                address: a.address,
+                balance: a.balance,
+            })
+            .collect();
+        if self.addresses.is_empty() {
+            self.addr_state.select(None);
+        } else if self.addr_state.selected().is_none() {
+            self.addr_state.select(Some(0));
+        }
+
+        self.txs = snap
+            .txs
+            .into_iter()
+            .map(|t| Tx {
+                direction: t.direction,
+                amount: t.amount,
+                status: t.status,
+                age: t.age,
+                txid: t.txid,
+                fee: t.fee,
+                confirmations: t.confirmations,
+            })
+            .collect();
+        if self.txs.is_empty() {
+            self.tx_state.select(None);
+        } else if self.tx_state.selected().is_none() {
+            self.tx_state.select(Some(0));
+        }
+
+        self.status = "Connected to monero-wallet-rpc".into();
+    }
+
+    fn handle_wallet_form_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Esc => {
+                self.wallet.clear_form_passwords();
+                self.wallet.notice = None;
+                self.wallet.mode = WalletMode::Menu;
+            }
+            KeyCode::Up | KeyCode::BackTab => {
+                let count = self.wallet.field_count();
+                if count > 0 {
+                    self.wallet.active_field = (self.wallet.active_field + count - 1) % count;
+                }
+            }
+            KeyCode::Down | KeyCode::Tab => {
+                let count = self.wallet.field_count();
+                if count > 0 {
+                    self.wallet.active_field = (self.wallet.active_field + 1) % count;
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(field) = self.wallet.active_field_mut() {
+                    field.pop();
+                }
+            }
+            KeyCode::Enter => match self.wallet.mode {
+                WalletMode::Create => self.submit_create_wallet(),
+                WalletMode::Password => self.submit_change_password(),
+                _ => {}
+            },
+            KeyCode::Char(c) => {
+                if let Some(field) = self.wallet.active_field_mut() {
+                    field.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn submit_create_wallet(&mut self) {
+        if self.busy {
+            return;
+        }
+        let rpc_url = self.wallet.rpc_input.trim().to_string();
+        let name = self.wallet.name_input.trim().to_string();
+        if rpc_url.is_empty() {
+            self.wallet.notice = Some("RPC URL is required.".into());
+            return;
+        }
+        if name.is_empty() {
+            self.wallet.notice = Some("Wallet name is required.".into());
+            return;
+        }
+        if self.wallet.pass_input != self.wallet.confirm_input {
+            self.wallet.notice = Some("Passwords do not match.".into());
+            return;
+        }
+
+        let mut password = self.wallet.pass_input.clone();
+        self.rpc_url = rpc_url.clone();
+        self.wallet.notice = None;
+        self.busy = true;
+        self.status = format!("Creating wallet '{name}'...");
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let result = match RpcClient::new(&rpc_url) {
+                Ok(client) => match client.create_wallet(&name, &password, "English") {
+                    Ok(()) => {
+                        let seed = client.query_mnemonic();
+                        let snapshot = client.fetch_snapshot();
+                        RpcEvent::WalletCreated {
+                            name,
+                            seed,
+                            snapshot,
+                        }
+                    }
+                    Err(e) => RpcEvent::ActionError(format!("create_wallet failed: {e}")),
+                },
+                Err(e) => RpcEvent::ActionError(e),
+            };
+            password.zeroize();
+            let _ = tx.send(result);
+        });
+    }
+
+    fn submit_change_password(&mut self) {
+        if self.busy {
+            return;
+        }
+        if self.wallet.pass_input != self.wallet.confirm_input {
+            self.wallet.notice = Some("New passwords do not match.".into());
+            return;
+        }
+
+        let rpc_url = self.rpc_url.clone();
+        let mut old_password = self.wallet.old_pass_input.clone();
+        let mut new_password = self.wallet.pass_input.clone();
+        self.wallet.notice = None;
+        self.busy = true;
+        self.status = "Updating wallet password...".into();
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let res = RpcClient::new(&rpc_url)
+                .and_then(|client| client.change_password(&old_password, &new_password));
+            old_password.zeroize();
+            new_password.zeroize();
+            let _ = tx.send(RpcEvent::PasswordChanged(res));
+        });
+    }
+
+    fn request_seed(&mut self) {
+        if self.busy {
+            return;
+        }
+        let rpc_url = self.rpc_url.clone();
+        self.wallet.notice = None;
+        self.busy = true;
+        self.status = "Loading mnemonic seed...".into();
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let res = RpcClient::new(&rpc_url).and_then(|client| client.query_mnemonic());
+            let _ = tx.send(RpcEvent::SeedLoaded(res));
+        });
+    }
+
+    fn request_refresh(&mut self) {
+        if self.busy {
+            return;
+        }
+        let rpc_url = self.rpc_url.clone();
+        self.busy = true;
+        self.status = "Refreshing from RPC...".into();
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let res = RpcClient::new(&rpc_url).and_then(|client| client.fetch_snapshot());
+            let _ = tx.send(RpcEvent::Refreshed(res));
+        });
+    }
+
+    fn handle_key(&mut self, code: KeyCode) {
+        if self.tab == Tab::Wallet {
+            if self.wallet.is_editing() {
+                self.handle_wallet_form_key(code);
+                return;
+            }
+            if self.wallet.mode == WalletMode::Seed {
+                match code {
+                    KeyCode::Esc | KeyCode::Char('x') => self.wallet.clear_seed(),
+                    KeyCode::Char('q') => {
+                        self.wallet.clear_secrets();
+                        self.should_quit = true;
+                    }
+                    KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+                        self.wallet.clear_seed();
+                        self.tab = self.tab.next();
+                    }
+                    KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
+                        self.wallet.clear_seed();
+                        self.tab = self.tab.prev();
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            match code {
+                KeyCode::Char('c') => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.rpc_input = self.rpc_url.clone();
+                    self.wallet.active_field = 1;
+                    self.wallet.notice = None;
+                    self.wallet.mode = WalletMode::Create;
+                    return;
+                }
+                KeyCode::Char('p') => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.active_field = 0;
+                    self.wallet.notice = None;
+                    self.wallet.mode = WalletMode::Password;
+                    return;
+                }
+                KeyCode::Char('s') => {
+                    self.request_seed();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        match code {
+            KeyCode::Char('q') => {
+                self.wallet.clear_secrets();
+                self.should_quit = true;
+            }
             KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => self.tab = self.tab.next(),
             KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => self.tab = self.tab.prev(),
             KeyCode::Char('1') => self.tab = Tab::Overview,
             KeyCode::Char('2') => self.tab = Tab::Send,
             KeyCode::Char('3') => self.tab = Tab::Receive,
             KeyCode::Char('4') => self.tab = Tab::History,
+            KeyCode::Char('5') => self.tab = Tab::Wallet,
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-            KeyCode::Char('r') => {
-                self.status = "RPC not connected yet".into();
-            }
+            KeyCode::Char('r') => self.request_refresh(),
             _ => {}
         }
     }
@@ -127,7 +478,7 @@ impl App {
         match self.tab {
             Tab::Overview | Tab::History => shift_table(&mut self.tx_state, self.txs.len(), delta),
             Tab::Receive => shift_table(&mut self.addr_state, self.addresses.len(), delta),
-            Tab::Send => {}
+            Tab::Send | Tab::Wallet => {}
         }
     }
 
@@ -148,6 +499,7 @@ impl App {
             Tab::Send => self.draw_send(frame, chunks[1]),
             Tab::Receive => self.draw_receive(frame, chunks[1]),
             Tab::History => self.draw_history(frame, chunks[1]),
+            Tab::Wallet => ui::wallet::draw(self, frame, chunks[1]),
         }
 
         self.draw_footer(frame, chunks[2]);
@@ -158,6 +510,7 @@ impl App {
         let (badge, badge_color) = match (self.connected, self.height, self.target_height) {
             (false, _, _) => ("OFFLINE", Color::Red),
             (true, Some(h), Some(t)) if t > 0 && h >= t => ("SYNCED", Color::Green),
+            (true, Some(_), None) => ("ONLINE", Color::Green),
             (true, _, _) => ("SYNCING", Color::Yellow),
         };
 
@@ -337,7 +690,7 @@ impl App {
 
     fn draw_footer(&self, frame: &mut Frame, area: Rect) {
         let keys = Paragraph::new(Line::from(vec![
-            key("Tab/1-4"),
+            key("Tab/1-5"),
             Span::raw(" views   "),
             key("j/k"),
             Span::raw(" move   "),
@@ -373,9 +726,10 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
     let mut app = App::new();
 
     while !app.should_quit {
+        app.poll_rpc();
         terminal.draw(|frame| app.draw(frame))?;
 
-        if event::poll(Duration::from_millis(120))? {
+        if event::poll(Duration::from_millis(80))? {
             if let Event::Key(key_event) = event::read()? {
                 if key_event.kind == KeyEventKind::Press {
                     app.handle_key(key_event.code);
@@ -383,6 +737,8 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
             }
         }
     }
+
+    app.wallet.clear_secrets();
 
     Ok(())
 }
