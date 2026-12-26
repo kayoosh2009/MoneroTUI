@@ -269,7 +269,7 @@ impl App {
                     Span::styled("Confirmations: ", Style::default().fg(DIM)),
                     Span::styled(tx.confirmations.to_string(), Style::default().fg(ACCENT)),
                     Span::styled("   Status: ", Style::default().fg(DIM)),
-                    Span::styled(tx.status, Style::default().fg(Color::White)),
+                    Span::styled(tx.status.as_str(), Style::default().fg(Color::White)),
                 ]),
             ]
         } else {
@@ -280,6 +280,16 @@ impl App {
     }
 
     fn draw_tx_table(&mut self, frame: &mut Frame, area: Rect, title: &str) {
+        if self.txs.is_empty() {
+            let empty = Paragraph::new(Line::from(Span::styled(
+                "No transactions loaded.",
+                Style::default().fg(DIM),
+            )))
+            .block(panel(title));
+            frame.render_widget(empty, area);
+            return;
+        }
+
         let rows: Vec<Row> = self
             .txs
             .iter()
@@ -295,11 +305,11 @@ impl App {
                     Color::Yellow
                 };
                 Row::new(vec![
-                    Cell::from(tx.direction).style(Style::default().fg(dir_color)),
-                    Cell::from(tx.amount),
-                    Cell::from(tx.status).style(Style::default().fg(status_color)),
-                    Cell::from(tx.age),
-                    Cell::from(tx.txid),
+                    Cell::from(tx.direction.clone()).style(Style::default().fg(dir_color)),
+                    Cell::from(tx.amount.clone()),
+                    Cell::from(tx.status.clone()).style(Style::default().fg(status_color)),
+                    Cell::from(tx.age.clone()),
+                    Cell::from(tx.txid.clone()),
                 ])
             })
             .collect();

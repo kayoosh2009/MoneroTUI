@@ -22,27 +22,37 @@ pub fn draw(app: &mut App, frame: &mut Frame, area: Rect) {
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
         .split(rows[0]);
 
+    let total_text = app
+        .balance_total
+        .as_deref()
+        .map(|v| format!("{} XMR", v))
+        .unwrap_or_else(|| "—".into());
+    let unlocked_text = app
+        .balance_unlocked
+        .as_deref()
+        .map(|v| format!("{} XMR", v))
+        .unwrap_or_else(|| "—".into());
+    let pending_text = app
+        .balance_pending
+        .as_deref()
+        .map(|v| format!("{} XMR", v))
+        .unwrap_or_else(|| "—".into());
+
     let balance = Paragraph::new(vec![
         Line::from(vec![
             Span::styled("Total     ", Style::default().fg(DIM)),
             Span::styled(
-                format!("{} XMR", app.balance_total),
+                total_text,
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
         ]),
         Line::from(vec![
             Span::styled("Unlocked  ", Style::default().fg(DIM)),
-            Span::styled(
-                format!("{} XMR", app.balance_unlocked),
-                Style::default().fg(Color::Green),
-            ),
+            Span::styled(unlocked_text, Style::default().fg(Color::Green)),
         ]),
         Line::from(vec![
             Span::styled("Pending   ", Style::default().fg(DIM)),
-            Span::styled(
-                format!("{} XMR", app.balance_pending),
-                Style::default().fg(Color::Yellow),
-            ),
+            Span::styled(pending_text, Style::default().fg(Color::Yellow)),
         ]),
         Line::from(""),
         Line::from(Span::styled(
@@ -52,34 +62,49 @@ pub fn draw(app: &mut App, frame: &mut Frame, area: Rect) {
     ])
     .block(panel("Balance"));
 
+    let height_text = match (app.height, app.target_height) {
+        (Some(h), Some(t)) => format!("{} / {}", h, t),
+        (Some(h), None) => format!("{} / ?", h),
+        _ => "—".into(),
+    };
+    let rpc_text = if app.rpc_url.is_empty() {
+        "not set"
+    } else {
+        app.rpc_url.as_str()
+    };
+    let status_color = if app.connected {
+        Color::Green
+    } else {
+        Color::Red
+    };
+
     let node = Paragraph::new(vec![
         Line::from(vec![
             Span::styled("Network   ", Style::default().fg(DIM)),
-            Span::styled(app.network, Style::default().fg(Color::White)),
+            Span::styled(app.network.as_str(), Style::default().fg(Color::White)),
         ]),
         Line::from(vec![
             Span::styled("Height    ", Style::default().fg(DIM)),
-            Span::styled(
-                format!("{} / {}", app.height, app.target_height),
-                Style::default().fg(Color::White),
-            ),
+            Span::styled(height_text, Style::default().fg(Color::White)),
         ]),
         Line::from(vec![
             Span::styled("RPC       ", Style::default().fg(DIM)),
-            Span::styled(app.rpc_url, Style::default().fg(Color::Gray)),
+            Span::styled(rpc_text, Style::default().fg(Color::Gray)),
         ]),
         Line::from(""),
         Line::from(vec![
             Span::styled("Status    ", Style::default().fg(DIM)),
-            Span::styled(&app.status, Style::default().fg(Color::Green)),
+            Span::styled(app.status.as_str(), Style::default().fg(status_color)),
         ]),
     ])
     .block(panel("Node & Sync"));
 
-    let ratio = if app.target_height == 0 {
-        0.0
-    } else {
-        (app.height as f64 / app.target_height as f64).clamp(0.0, 1.0)
+    let (ratio, gauge_label) = match (app.height, app.target_height) {
+        (Some(h), Some(t)) if t > 0 => {
+            let r = (h as f64 / t as f64).clamp(0.0, 1.0);
+            (r, format!("{:.1}%", r * 100.0))
+        }
+        _ => (0.0, "not connected".into()),
     };
 
     let gauge = Gauge::default()
@@ -91,7 +116,7 @@ pub fn draw(app: &mut App, frame: &mut Frame, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         )
         .ratio(ratio)
-        .label(format!("{:.1}%", ratio * 100.0));
+        .label(gauge_label);
 
     frame.render_widget(balance, cards[0]);
     frame.render_widget(node, cards[1]);
