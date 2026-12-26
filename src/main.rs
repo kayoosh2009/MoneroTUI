@@ -6,7 +6,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+};
+use crossterm::execute;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -85,6 +88,14 @@ enum RpcEvent {
     WalletCreated {
         name: String,
         seed: Result<String, String>,
+        snapshot: Result<WalletSnapshot, String>,
+    },
+    WalletOpened {
+        name: String,
+        snapshot: Result<WalletSnapshot, String>,
+    },
+    WalletRestored {
+        name: String,
         snapshot: Result<WalletSnapshot, String>,
     },
     PasswordChanged(Result<(), String>),
@@ -170,6 +181,41 @@ impl App {
                         Err(e) => {
                             self.wallet.mode = WalletMode::Menu;
                             self.wallet.notice = Some(format!("Failed to load seed: {e}"));
+                        }
+                    }
+                }
+                RpcEvent::WalletOpened { name, snapshot } => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.wallet_name = Some(name.clone());
+                    self.wallet.mode = WalletMode::Menu;
+                    self.wallet.notice = None;
+                    match snapshot {
+                        Ok(snap) => {
+                            self.apply_snapshot(snap);
+                            self.status = format!("Opened wallet '{name}'");
+                        }
+                        Err(e) => {
+                            self.connected = true;
+                            self.status = format!("Opened '{name}', refresh error: {e}");
+                        }
+                    }
+                }
+                RpcEvent::WalletRestored { name, snapshot } => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.clear_seed_input();
+                    self.wallet.wallet_name = Some(name.clone());
+                    self.wallet.mode = WalletMode::Menu;
+                    self.wallet.notice = Some(format!(
+                        "Wallet '{name}' restored — daemon scan runs in background."
+                    ));
+                    match snapshot {
+                        Ok(snap) => {
+                            self.apply_snapshot(snap);
+                            self.status = format!("Restored wallet '{name}'");
+                        }
+                        Err(e) => {
+                            self.connected = true;
+                            self.status = format!("Restored '{name}', refresh error: {e}");
                         }
                     }
                 }
@@ -264,10 +310,16 @@ impl App {
         self.status = "Connected to monero-wallet-rpc".into();
     }
 
-    fn handle_wallet_form_key(&mut self, code: KeyCode) {
+    fn handle_wallet_form_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        if modifiers.contains(KeyModifiers::CONTROL) && matches!(code, KeyCode::Char('s')) {
+            self.submit_active_wallet_form();
+            return;
+        }
+
         match code {
             KeyCode::Esc => {
                 self.wallet.clear_form_passwords();
+                self.wallet.clear_seed_input();
                 self.wallet.notice = None;
                 self.wallet.mode = WalletMode::Menu;
             }
@@ -288,18 +340,179 @@ impl App {
                     field.pop();
                 }
             }
-            KeyCode::Enter => match self.wallet.mode {
-                WalletMode::Create => self.submit_create_wallet(),
-                WalletMode::Password => self.submit_change_password(),
-                _ => {}
-            },
-            KeyCode::Char(c) => {
+            KeyCode::Enter => {
+                let count = self.wallet.field_count();
+                if self.wallet.mode == WalletMode::Restore && self.wallet.active_field + 1 < count {
+                    self.wallet.active_field += 1;
+                } else {
+                    self.submit_active_wallet_form();
+                }
+            }
+            KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
                 if let Some(field) = self.wallet.active_field_mut() {
                     field.push(c);
                 }
             }
             _ => {}
         }
+    }
+
+    fn handle_paste(&mut self, mut text: String) {
+        if self.tab != Tab::Wallet || !self.wallet.is_editing() {
+            text.zeroize();
+            return;
+        }
+
+        let is_seed_field = self.wallet.mode == WalletMode::Restore && self.wallet.active_field == 2;
+        if let Some(field) = self.wallet.active_field_mut() {
+            if is_seed_field {
+                let mut normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !normalized.is_empty() {
+                    if !field.is_empty() && !field.ends_with(' ') {
+                        field.push(' ');
+                    }
+                    field.push_str(&normalized);
+                }
+                normalized.zeroize();
+            } else {
+                let cleaned: String = text.chars().filter(|&c| c != '\r' && c != '\n').collect();
+                field.push_str(&cleaned);
+            }
+        }
+        text.zeroize();
+    }
+
+    fn submit_active_wallet_form(&mut self) {
+        match self.wallet.mode {
+            WalletMode::Create => self.submit_create_wallet(),
+            WalletMode::Open => self.submit_open_wallet(),
+            WalletMode::Restore => self.submit_restore_wallet(),
+            WalletMode::Password => self.submit_change_password(),
+            _ => {}
+        }
+    }
+
+    fn submit_open_wallet(&mut self) {
+        if self.busy {
+            return;
+        }
+        let rpc_url = self.wallet.rpc_input.trim().to_string();
+        let name = self.wallet.name_input.trim().to_string();
+        if rpc_url.is_empty() {
+            self.wallet.notice = Some("RPC URL is required.".into());
+            return;
+        }
+        if name.is_empty() {
+            self.wallet.notice = Some("Wallet name is required.".into());
+            return;
+        }
+
+        let mut password = self.wallet.pass_input.clone();
+        self.rpc_url = rpc_url.clone();
+        self.wallet.notice = None;
+        self.busy = true;
+        self.status = format!("Opening wallet '{name}'...");
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let result = match RpcClient::new(&rpc_url) {
+                Ok(client) => match client.open_wallet(&name, &password) {
+                    Ok(()) => RpcEvent::WalletOpened {
+                        name,
+                        snapshot: client.fetch_snapshot(),
+                    },
+                    Err(e) => RpcEvent::ActionError(format!("open_wallet failed: {e}")),
+                },
+                Err(e) => RpcEvent::ActionError(e),
+            };
+            password.zeroize();
+            let _ = tx.send(result);
+        });
+    }
+
+    fn submit_restore_wallet(&mut self) {
+        if self.busy {
+            return;
+        }
+        let rpc_url = self.wallet.rpc_input.trim().to_string();
+        let name = self.wallet.name_input.trim().to_string();
+        let mut seed = self
+            .wallet
+            .seed_input
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let word_count = seed.split_whitespace().count();
+        let height_raw = self.wallet.restore_height_input.trim();
+        let restore_height = if height_raw.is_empty() {
+            0
+        } else {
+            match height_raw.parse::<u64>() {
+                Ok(h) => h,
+                Err(_) => {
+                    seed.zeroize();
+                    self.wallet.notice = Some("Restore height must be a number.".into());
+                    return;
+                }
+            }
+        };
+        let language = {
+            let l = self.wallet.language_input.trim();
+            if l.is_empty() {
+                "Russian".to_string()
+            } else {
+                l.to_string()
+            }
+        };
+
+        if rpc_url.is_empty() {
+            seed.zeroize();
+            self.wallet.notice = Some("RPC URL is required.".into());
+            return;
+        }
+        if name.is_empty() {
+            seed.zeroize();
+            self.wallet.notice = Some("Wallet name is required.".into());
+            return;
+        }
+        if word_count != 25 {
+            seed.zeroize();
+            self.wallet.notice = Some(format!("Seed must be 25 words (got {word_count})."));
+            return;
+        }
+        if self.wallet.pass_input != self.wallet.confirm_input {
+            seed.zeroize();
+            self.wallet.notice = Some("Passwords do not match.".into());
+            return;
+        }
+
+        let mut password = self.wallet.pass_input.clone();
+        self.rpc_url = rpc_url.clone();
+        self.wallet.notice = None;
+        self.busy = true;
+        self.status = format!("Restoring wallet '{name}' ({language})...");
+
+        let tx = self.rpc_tx.clone();
+        thread::spawn(move || {
+            let result = match RpcClient::new(&rpc_url) {
+                Ok(client) => {
+                    match client.restore_wallet(&name, &seed, &password, restore_height, &language)
+                    {
+                        Ok(()) => RpcEvent::WalletRestored {
+                            name,
+                            snapshot: client.fetch_snapshot(),
+                        },
+                        Err(e) => {
+                            RpcEvent::ActionError(format!("restore_deterministic_wallet failed: {e}"))
+                        }
+                    }
+                }
+                Err(e) => RpcEvent::ActionError(e),
+            };
+            seed.zeroize();
+            password.zeroize();
+            let _ = tx.send(result);
+        });
     }
 
     fn submit_create_wallet(&mut self) {
@@ -406,10 +619,10 @@ impl App {
         });
     }
 
-    fn handle_key(&mut self, code: KeyCode) {
+    fn handle_key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         if self.tab == Tab::Wallet {
             if self.wallet.is_editing() {
-                self.handle_wallet_form_key(code);
+                self.handle_wallet_form_key(code, modifiers);
                 return;
             }
             if self.wallet.mode == WalletMode::Seed {
@@ -432,6 +645,24 @@ impl App {
                 return;
             }
             match code {
+                KeyCode::Char('i') => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.clear_seed_input();
+                    self.wallet.rpc_input = self.rpc_url.clone();
+                    self.wallet.language_input = "Russian".into();
+                    self.wallet.active_field = 1;
+                    self.wallet.notice = None;
+                    self.wallet.mode = WalletMode::Restore;
+                    return;
+                }
+                KeyCode::Char('o') => {
+                    self.wallet.clear_form_passwords();
+                    self.wallet.rpc_input = self.rpc_url.clone();
+                    self.wallet.active_field = 1;
+                    self.wallet.notice = None;
+                    self.wallet.mode = WalletMode::Open;
+                    return;
+                }
                 KeyCode::Char('c') => {
                     self.wallet.clear_form_passwords();
                     self.wallet.rpc_input = self.rpc_url.clone();
@@ -730,10 +961,14 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
         terminal.draw(|frame| app.draw(frame))?;
 
         if event::poll(Duration::from_millis(80))? {
-            if let Event::Key(key_event) = event::read()? {
-                if key_event.kind == KeyEventKind::Press {
-                    app.handle_key(key_event.code);
+            match event::read()? {
+                Event::Key(key_event) if key_event.kind == KeyEventKind::Press => {
+                    app.handle_key(key_event.code, key_event.modifiers);
                 }
+                Event::Paste(text) => {
+                    app.handle_paste(text);
+                }
+                _ => {}
             }
         }
     }
@@ -745,7 +980,9 @@ fn run(terminal: &mut DefaultTerminal) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let mut terminal = ratatui::init();
+    let _ = execute!(io::stdout(), EnableBracketedPaste);
     let result = run(&mut terminal);
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }

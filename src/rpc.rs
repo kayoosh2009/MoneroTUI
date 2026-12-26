@@ -115,7 +115,7 @@ impl RpcClient {
         };
 
         let client = Client::builder()
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(120))
             .build()
             .map_err(|e| format!("HTTP client error: {e}"))?;
 
@@ -179,6 +179,40 @@ impl RpcClient {
                 "filename": filename,
                 "password": password,
                 "language": language,
+            }),
+        )?;
+        Ok(())
+    }
+
+    pub fn open_wallet(&self, filename: &str, password: &str) -> Result<(), String> {
+        let _: Value = self.call(
+            "open_wallet",
+            json!({
+                "filename": filename,
+                "password": password,
+            }),
+        )?;
+        Ok(())
+    }
+
+    pub fn restore_wallet(
+        &self,
+        filename: &str,
+        seed: &str,
+        password: &str,
+        restore_height: u64,
+        language: &str,
+    ) -> Result<(), String> {
+        let _: Value = self.call(
+            "restore_deterministic_wallet",
+            json!({
+                "restore_height": restore_height,
+                "filename": filename,
+                "seed": seed,
+                "seed_offset": "",
+                "password": password,
+                "language": language,
+                "autosave_current": true,
             }),
         )?;
         Ok(())
