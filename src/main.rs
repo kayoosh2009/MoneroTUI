@@ -51,121 +51,57 @@ impl Tab {
 }
 
 struct Tx {
-    direction: &'static str,
-    amount: &'static str,
-    status: &'static str,
-    age: &'static str,
-    txid: &'static str,
-    fee: &'static str,
+    direction: String,
+    amount: String,
+    status: String,
+    age: String,
+    txid: String,
+    fee: String,
     confirmations: u64,
 }
 
 struct Subaddress {
-    label: &'static str,
-    address: &'static str,
-    balance: &'static str,
+    label: String,
+    address: String,
+    balance: String,
 }
 
 struct App {
     tab: Tab,
     should_quit: bool,
+    connected: bool,
     tx_state: TableState,
     addr_state: TableState,
     txs: Vec<Tx>,
     addresses: Vec<Subaddress>,
-    balance_total: &'static str,
-    balance_unlocked: &'static str,
-    balance_pending: &'static str,
-    network: &'static str,
-    rpc_url: &'static str,
-    height: u64,
-    target_height: u64,
+    balance_total: Option<String>,
+    balance_unlocked: Option<String>,
+    balance_pending: Option<String>,
+    network: String,
+    rpc_url: String,
+    height: Option<u64>,
+    target_height: Option<u64>,
     status: String,
-    ticks: u64,
 }
 
 impl App {
     fn new() -> Self {
-        let mut tx_state = TableState::default();
-        tx_state.select(Some(0));
-
-        let mut addr_state = TableState::default();
-        addr_state.select(Some(0));
-
-        // Mock data until monero-wallet-rpc client lands
-        let txs = vec![
-            Tx {
-                direction: "IN",
-                amount: "+2.450000000000",
-                status: "confirmed",
-                age: "14m ago",
-                txid: "9f3c...a81d4e",
-                fee: "0.000000",
-                confirmations: 7,
-            },
-            Tx {
-                direction: "OUT",
-                amount: "-0.750000000000",
-                status: "confirmed",
-                age: "2h ago",
-                txid: "4a19...72bc09",
-                fee: "0.000031",
-                confirmations: 61,
-            },
-            Tx {
-                direction: "IN",
-                amount: "+0.185000000000",
-                status: "pending",
-                age: "1m ago",
-                txid: "c7d2...11f03b",
-                fee: "0.000000",
-                confirmations: 0,
-            },
-            Tx {
-                direction: "OUT",
-                amount: "-1.200000000000",
-                status: "confirmed",
-                age: "1d ago",
-                txid: "e805...9d44fa",
-                fee: "0.000028",
-                confirmations: 724,
-            },
-        ];
-
-        let addresses = vec![
-            Subaddress {
-                label: "Primary",
-                address: "55LTR8KniP4LQGJSPtbYDacR7dz8RBFpsfAKMaMuwUNg...",
-                balance: "1.885000",
-            },
-            Subaddress {
-                label: "Donations",
-                address: "78xW2mQ9sT4pBvC6nK1rLdF3hJ8gY5uZ2aN0eM4qR9...",
-                balance: "0.565000",
-            },
-            Subaddress {
-                label: "VPS billing",
-                address: "7B4kP1zN8qW3mX6vC9rT2yF5hJ7dL0sA4gE8uQ3pK2...",
-                balance: "0.000000",
-            },
-        ];
-
         Self {
             tab: Tab::Overview,
             should_quit: false,
-            tx_state,
-            addr_state,
-            txs,
-            addresses,
-            balance_total: "2.450000000000",
-            balance_unlocked: "2.265000000000",
-            balance_pending: "0.185000000000",
-            network: "stagenet",
-            rpc_url: "http://127.0.0.1:38083",
-            height: 1_742_310,
-            target_height: 1_742_310,
-            status: "Connected (mock)".into(),
-            ticks: 0,
+            connected: false,
+            tx_state: TableState::default(),
+            addr_state: TableState::default(),
+            txs: Vec::new(),
+            addresses: Vec::new(),
+            balance_total: None,
+            balance_unlocked: None,
+            balance_pending: None,
+            network: "—".into(),
+            rpc_url: String::new(),
+            height: None,
+            target_height: None,
+            status: "Disconnected (RPC not configured)".into(),
         }
     }
 
@@ -181,8 +117,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
             KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
             KeyCode::Char('r') => {
-                self.ticks += 1;
-                self.status = format!("Mock refresh #{} ok", self.ticks);
+                self.status = "RPC not connected yet".into();
             }
             _ => {}
         }
